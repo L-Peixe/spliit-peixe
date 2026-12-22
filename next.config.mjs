@@ -73,6 +73,10 @@ const nextConfig = {
           },
         ],
       },
+      {
+        source: '/groups/:path*',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
     ]
   },
 }

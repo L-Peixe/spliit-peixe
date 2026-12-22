@@ -491,7 +491,9 @@
     "useComma": "Use a comma for the cents.",
     "installmentsWithRecurrence": "Installments do not combine with recurrence: they already repeat every month.",
     "installmentsByAmount": "Installments do not combine with a split by amount: an amount does not fit every installment. Use evenly, percentage or shares.",
-    "installmentTooSmall": "Each installment needs at least one cent."
+    "installmentTooSmall": "Each installment needs at least one cent.",
+    "dateOutOfRange": "Check the year of the date.",
+    "recurrenceTooOld": "A repeating expense can start at most 10 years back. Check the year of the date."
   },
   "Categories": {
     "search": "Search category...",

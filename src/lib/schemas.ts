@@ -1,5 +1,10 @@
 import { RecurrenceRule, SplitMode } from '@/generated/prisma/browser'
 import Decimal from 'decimal.js'
+import {
+  EXPENSE_DATE_MAX,
+  EXPENSE_DATE_MIN,
+  oldestRecurrenceStart,
+} from './limits'
 import { parseNumberBR } from './number-br'
 
 import * as z from 'zod'
@@ -102,7 +107,10 @@ const inputCoercedToNumber = z.union([
 
 export const expenseFormSchema = z
   .object({
-    expenseDate: z.coerce.date(),
+    expenseDate: z.coerce
+      .date()
+      .min(EXPENSE_DATE_MIN, 'dateOutOfRange')
+      .max(EXPENSE_DATE_MAX, 'dateOutOfRange'),
     title: z
       .string({
         error: (issue) =>
@@ -204,6 +212,16 @@ export const expenseFormSchema = z
     installmentCount: z.number().int().min(2).max(24).optional(),
   })
   .superRefine((expense, ctx) => {
+    if (
+      expense.recurrenceRule !== 'NONE' &&
+      expense.expenseDate < oldestRecurrenceStart()
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'recurrenceTooOld',
+        path: ['expenseDate'],
+      })
+    }
     if (expense.installmentCount) {
       const issue = (message: string) =>
         ctx.addIssue({ code: 'custom', message, path: ['installmentCount'] })

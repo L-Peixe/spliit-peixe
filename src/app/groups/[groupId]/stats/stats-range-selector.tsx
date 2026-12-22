@@ -56,7 +56,7 @@ export function StatsRangeSelector({
             <Input
               className="date-base w-auto"
               type="date"
-              max={customRange.to || undefined}
+              max={customRange.to || '9999-12-31'}
               value={customRange.from ?? ''}
               onChange={(event) =>
                 onCustomRangeChange({
@@ -73,6 +73,7 @@ export function StatsRangeSelector({
               className="date-base w-auto"
               type="date"
               min={customRange.from || undefined}
+              max="9999-12-31"
               value={customRange.to ?? ''}
               onChange={(event) =>
                 onCustomRangeChange({

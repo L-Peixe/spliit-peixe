@@ -9,8 +9,9 @@ export default function robots(): MetadataRoute.Robots {
   return {
     rules: {
       userAgent: '*',
+      // As páginas de grupo não entram aqui: quem as tira da busca é o
+      // X-Robots-Tag (next.config.mjs), que só é lido se puderem ser abertas.
       allow: '/',
-      disallow: '/groups/',
     },
     sitemap: `${effectiveBaseUrl}/sitemap.xml`,
   }

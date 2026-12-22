@@ -1,6 +1,7 @@
 import { getGroup, getGroupExpenses } from '@/lib/api'
 import { getBalances } from '@/lib/balances'
 import { MAX_GROUPS_PER_QUERY } from '@/lib/group-query-limits'
+import { recurringBudget } from '@/lib/limits'
 import { baseProcedure } from '@/trpc/init'
 import { z } from 'zod'
 
@@ -26,6 +27,7 @@ export const forUserBalancesProcedure = baseProcedure
     }),
   )
   .query(async ({ input: { groups } }) => {
+    const budget = recurringBudget()
     const balances = await Promise.all(
       groups.map(async ({ groupId, participantId }) => {
         const group = await getGroup(groupId)
@@ -36,7 +38,9 @@ export const forUserBalancesProcedure = baseProcedure
         )
         if (!participant) return null
 
-        const expenses = await getGroupExpenses(groupId)
+        const expenses = await getGroupExpenses(groupId, {
+          recurringBudget: budget,
+        })
         const amount = getBalances(expenses)[participantId]?.total ?? 0
 
         return {

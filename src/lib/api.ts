@@ -6,10 +6,16 @@ import {
 } from '@/generated/prisma/client'
 import { describeGroupChanges } from '@/lib/group-defaults'
 import { installmentAmounts, installmentTitle } from '@/lib/installments'
-import { MAX_RECURRING_PER_READ, oldestRecurrenceStart } from '@/lib/limits'
+import {
+  MAX_RECURRING_PER_READ,
+  oldestRecurrenceStart,
+  RecurringBudget,
+  recurringBudget,
+} from '@/lib/limits'
 import { prisma } from '@/lib/prisma'
 import { randomId } from '@/lib/random'
 import { nextRecurringDate } from '@/lib/recurrence'
+import { legacyAnchorDay } from '@/lib/recurrence-anchor'
 import { ExpenseFormValues, GroupFormValues } from '@/lib/schemas'
 
 // Re-exported for backwards compatibility with existing server-side importers.
@@ -472,9 +478,15 @@ export async function getCategories() {
 
 export async function getGroupExpenses(
   groupId: string,
-  options?: { offset?: number; length?: number; filter?: string },
+  options?: {
+    offset?: number
+    length?: number
+    filter?: string
+    /** Shared by the groups of one request, so together they stay in the limit. */
+    recurringBudget?: RecurringBudget
+  },
 ) {
-  await createRecurringExpenses(groupId)
+  await createRecurringExpenses(groupId, options?.recurringBudget)
 
   return prisma.expense.findMany({
     select: {
@@ -604,11 +616,16 @@ export async function logActivity(
 }
 
 /**
- * Creates the occurrences of the group that are already due. At most
- * MAX_RECURRING_PER_READ per call: a long backlog is caught up over the next
- * reads, each one picking up where the last stopped.
+ * Creates the occurrences of the group that are already due, within the budget:
+ * a long backlog is caught up over the next reads, each one picking up where the
+ * last stopped.
  */
-async function createRecurringExpenses(groupId: string) {
+async function createRecurringExpenses(
+  groupId: string,
+  budget: RecurringBudget = recurringBudget(),
+) {
+  if (budget.remaining <= 0) return
+
   const localDate = new Date() // Current local date
   const utcDateFromLocal = new Date(
     Date.UTC(
@@ -648,7 +665,6 @@ async function createRecurringExpenses(groupId: string) {
       },
     })
 
-  let remaining = MAX_RECURRING_PER_READ
   for (const recurringExpenseLink of recurringExpenseLinksWithExpensesToCreate) {
     let newExpenseDate = recurringExpenseLink.nextExpenseDate
 
@@ -657,11 +673,11 @@ async function createRecurringExpenses(groupId: string) {
     const anchorDay =
       recurringExpenseLink.anchorDay ??
       (currentExpenseRecord.recurrenceRule === RecurrenceRule.MONTHLY
-        ? currentExpenseRecord.expenseDate.getUTCDate()
+        ? legacyAnchorDay(currentExpenseRecord.expenseDate, newExpenseDate)
         : null)
 
     while (newExpenseDate < utcDateFromLocal) {
-      if (remaining-- <= 0) return
+      if (budget.remaining-- <= 0) return
 
       const recurrenceRule = currentExpenseRecord.recurrenceRule
 

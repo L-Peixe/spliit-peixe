@@ -5,7 +5,7 @@ import {
   updateExpense,
   updateGroup,
 } from './api'
-import { MAX_RECURRING_PER_READ } from './limits'
+import { MAX_RECURRING_PER_READ, recurringBudget } from './limits'
 import { prisma } from './prisma'
 import { ExpenseFormValues, GroupFormValues } from './schemas'
 
@@ -55,7 +55,10 @@ describe('repetições de um grupo', () => {
     }
   }
 
-  async function read(links: ReturnType<typeof link>[]) {
+  async function read(
+    links: ReturnType<typeof link>[],
+    budget = recurringBudget(),
+  ) {
     const create = jest.fn(async ({ data }) => ({
       ...links[0].currentFrameExpense,
       ...data,
@@ -74,7 +77,7 @@ describe('repetições de um grupo', () => {
         recurringExpenseLink: { update: jest.fn() },
       })) as never)
     jest.mocked(prisma.expense.findMany).mockResolvedValue([])
-    await getGroupExpenses('group-1')
+    await getGroupExpenses('group-1', { recurringBudget: budget })
     return create
   }
 
@@ -96,6 +99,16 @@ describe('repetições de um grupo', () => {
       link('b', daysAgo(3000)),
     ])
     expect(create).toHaveBeenCalledTimes(MAX_RECURRING_PER_READ)
+  })
+
+  it('grupos lidos num pedido só dividem o mesmo teto', async () => {
+    const budget = recurringBudget()
+    const first = await read([link('a', daysAgo(299.5))], budget)
+    const second = await read([link('b', daysAgo(299.5))], budget)
+    const third = await read([link('c', daysAgo(299.5))], budget)
+    expect(first).toHaveBeenCalledTimes(300)
+    expect(second).toHaveBeenCalledTimes(MAX_RECURRING_PER_READ - 300)
+    expect(third).not.toHaveBeenCalled()
   })
 })
 

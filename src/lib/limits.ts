@@ -4,6 +4,12 @@ import * as z from 'zod'
 /** Mais que um ano de uma despesa diária parada; o resto sai nas próximas leituras. */
 export const MAX_RECURRING_PER_READ = 400
 
+export type RecurringBudget = { remaining: number }
+
+export const recurringBudget = (): RecurringBudget => ({
+  remaining: MAX_RECURRING_PER_READ,
+})
+
 /** Repetição que começa antes disso é erro de digitação (o ano "0026"). */
 const RECURRENCE_MAX_YEARS = 10
 

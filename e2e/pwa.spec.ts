@@ -92,3 +92,24 @@ test('caches static assets but never API responses', async ({ page }) => {
   expect(paths.some((path) => path.startsWith('/_next/static/'))).toBe(true)
   expect(paths.filter((path) => path.startsWith('/api/'))).toEqual([])
 })
+
+test('an export never stays in the caches', async ({ page }) => {
+  const groupId = await createGroup(page, {
+    name: `E2E PWA export ${uniqueSuffix()}`,
+    participants: ['Alice', 'Bob'],
+  })
+  await page.goto(`/groups/${groupId}/expenses`)
+  await waitForServiceWorker(page)
+
+  // A navigation, as the menu link is; it ends in a download.
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.evaluate((url) => {
+      window.location.href = url
+    }, `/groups/${groupId}/expenses/export/json`),
+  ])
+  expect(download.suggestedFilename()).toContain('Spliit Export')
+
+  const paths = await cachedPaths(page)
+  expect(paths.filter((path) => path.includes('/export/'))).toEqual([])
+})

@@ -377,7 +377,9 @@
     "useComma": "Use vírgula para os centavos.",
     "installmentsWithRecurrence": "Parcelada não combina com recorrência: as parcelas já se repetem todo mês.",
     "installmentsByAmount": "Parcelada não combina com divisão por valor: o valor em reais não serve para cada parcela. Use igualmente, porcentagem ou partes.",
-    "installmentTooSmall": "Cada parcela precisa de pelo menos um centavo."
+    "installmentTooSmall": "Cada parcela precisa de pelo menos um centavo.",
+    "dateOutOfRange": "Confira o ano da data.",
+    "recurrenceTooOld": "Uma despesa que se repete pode começar no máximo 10 anos atrás. Confira o ano da data."
   },
   "Categories": {
     "search": "Pesquisar categoria...",

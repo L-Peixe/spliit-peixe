@@ -1,4 +1,5 @@
 import { getGroupExpenses } from '@/lib/api'
+import { dateStringSchema } from '@/lib/limits'
 import { filterExpensesByDateRange, getExpensesByCategory } from '@/lib/totals'
 import { baseProcedure } from '@/trpc/init'
 import { z } from 'zod'
@@ -14,8 +15,8 @@ export const getStatsCategoryExpensesProcedure = baseProcedure
     z.object({
       groupId: z.string().min(1),
       categoryId: z.number().int(),
-      from: z.string().optional(),
-      to: z.string().optional(),
+      from: dateStringSchema.optional(),
+      to: dateStringSchema.optional(),
     }),
   )
   .query(async ({ input: { groupId, categoryId, from, to } }) => {

@@ -17,6 +17,7 @@ dois defeitos de layout no celular — são o próximo trabalho.
 | 2 | **Parte C — foto da despesa:** brainstorming e spec (Blob privado já criado, ADR-007) | Claude + Lucas | — |
 | 3 | **Pequenos das revisões** (não bloqueiam): editar o valor de despesa antiga em outra moeda mantém a conversão velha; erro de campo dentro de "Mais opções" fechado fica invisível; rodapé "valor excedido" aparece junto do "use vírgula"; remover quem é "você" deixa o aparelho sem ninguém; total negativo no parcelado mostra a mensagem de "pelo menos um centavo" | Claude | — |
 | 4 | Remote do original para o fork vivo: `git remote add upstream https://github.com/spliit-app/spliit` `[conferir se o proxy da sessão deixa buscar]` | Claude | — |
+| 5 | **Antes de ligar foto, leitura de recibo ou categoria por IA** (`ENABLE_*`): o app não tem limite de uso nem de tamanho de arquivo. Pôr um teto de gasto na conta da OpenAI, tipo e tamanho aceitos no envio, e limite de pedidos (firewall da Vercel ou contador no banco) — entra na spec da Parte C | Claude + Lucas | Parte C |
 
 ## Para a próxima sessão não pagar de novo
 
@@ -61,3 +62,8 @@ dois defeitos de layout no celular — são o próximo trabalho.
 - **2026-10-14 — PR 1 da tela única.** Saíram "revisar a spec" (aprovada) e o plano/código do PR 1 (PR aberto); entrou revisar o PR; parcelado virou item próprio.
 - **2026-10-14 — parcelado.** O plano/código do PR 2 saiu (PR aberto); entrou revisar o PR 2.
 - **2026-10-14 — tela única e parcelado no ar.** Saíram os dois "mergear PR" (#8, #9); entrou o layout no celular que o Lucas achou usando; pequenos das duas revisões juntos.
+- **2026-12-22 — revisão de segurança.** Vieram do original `77f053a` (documento copiado na repetição) e `c8bfa76`
+  (repetição mensal guarda o dia; traz a migration `add_recurring_anchor_day`, só uma coluna nova). Do fork: limites em
+  `src/lib/limits.ts` (datas aceitas, repetições criadas por leitura, meses do gráfico), leitura e edição sempre pelo
+  grupo, participante com despesa não sai, páginas de grupo fora da busca, exportação fora do cache, Next 16.3.8.
+  Entrou o item 5.

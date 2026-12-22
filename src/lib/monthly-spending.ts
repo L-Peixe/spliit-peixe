@@ -1,3 +1,5 @@
+import { MAX_STATS_MONTHS } from './limits'
+
 export const monthlySpendingGroupingOptions = [
   'categoryGroup',
   'category',
@@ -303,7 +305,8 @@ function getMonthPartsFromDateString(value: string): MonthParts {
 }
 
 function getMonthKey(year: number, month: number) {
-  return `${year}-${String(month + 1).padStart(2, '0')}`
+  // Keys are compared as text, so the year needs its four digits too.
+  return `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}`
 }
 
 function getMonthPartsFromKey(monthKey: string): MonthParts {
@@ -318,20 +321,17 @@ function maxMonth(left: MonthParts, right: MonthParts) {
     : right
 }
 
-function addMonths(year: number, month: number, monthsToAdd: number) {
-  const date = new Date(Date.UTC(year, month + monthsToAdd, 1))
-  return { year: date.getUTCFullYear(), month: date.getUTCMonth() }
-}
-
+/** Both ends included; past MAX_STATS_MONTHS, only the most recent ones. */
 function getMonthKeysBetween(start: MonthParts, end: MonthParts) {
   const monthKeys: string[] = []
-  let current = start
+  const last = end.year * 12 + end.month
+  const first = Math.max(
+    start.year * 12 + start.month,
+    last - MAX_STATS_MONTHS + 1,
+  )
 
-  while (
-    getMonthKey(current.year, current.month) <= getMonthKey(end.year, end.month)
-  ) {
-    monthKeys.push(getMonthKey(current.year, current.month))
-    current = addMonths(current.year, current.month, 1)
+  for (let index = first; index <= last; index++) {
+    monthKeys.push(getMonthKey(Math.floor(index / 12), index % 12))
   }
 
   return monthKeys

@@ -9,8 +9,8 @@ export async function GET(
   const { groupId } = await params
   const group = await prisma.group.findUnique({
     where: { id: groupId },
+    // Sem o id do grupo: ele é a chave de acesso, e o arquivo circula.
     select: {
-      id: true,
       name: true,
       information: true,
       currency: true,

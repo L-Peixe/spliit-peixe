@@ -6,8 +6,16 @@ import {
 } from '@/generated/prisma/client'
 import { describeGroupChanges } from '@/lib/group-defaults'
 import { installmentAmounts, installmentTitle } from '@/lib/installments'
+import {
+  MAX_RECURRING_PER_READ,
+  oldestRecurrenceStart,
+  RecurringBudget,
+  recurringBudget,
+} from '@/lib/limits'
 import { prisma } from '@/lib/prisma'
 import { randomId } from '@/lib/random'
+import { nextRecurringDate } from '@/lib/recurrence'
+import { legacyAnchorDay } from '@/lib/recurrence-anchor'
 import { ExpenseFormValues, GroupFormValues } from '@/lib/schemas'
 
 // Re-exported for backwards compatibility with existing server-side importers.
@@ -138,14 +146,16 @@ export async function deleteExpense(
   participantId?: string,
 ) {
   const existingExpense = await getExpense(groupId, expenseId)
+  if (!existingExpense) throw new Error(`Invalid expense ID: ${expenseId}`)
+
   await logActivity(groupId, ActivityType.DELETE_EXPENSE, {
     participantId,
     expenseId,
-    data: existingExpense?.title,
+    data: existingExpense.title,
   })
 
   await prisma.expense.delete({
-    where: { id: expenseId },
+    where: { id: expenseId, groupId },
     include: { paidFor: true, paidBy: true },
   })
 }
@@ -225,17 +235,18 @@ export async function updateExpense(
     // Delete the existing RecurrenceExpenseLink only if it has not been acted upon yet
     existingExpense.recurringExpenseLink?.nextExpenseCreatedAt === null
 
-  // Moving an installment's date moves the next one with it.
-  const isMoveInstallments =
-    isInstallment &&
-    existingExpense.recurringExpenseLink?.nextExpenseCreatedAt === null &&
-    existingExpense.expenseDate.getTime() !==
-      expenseFormValues.expenseDate.getTime()
+  const expenseDateChanged =
+    existingExpense.expenseDate.getUTCFullYear() !==
+      expenseFormValues.expenseDate.getUTCFullYear() ||
+    existingExpense.expenseDate.getUTCMonth() !==
+      expenseFormValues.expenseDate.getUTCMonth() ||
+    existingExpense.expenseDate.getUTCDate() !==
+      expenseFormValues.expenseDate.getUTCDate()
   const isUpdateRecurrenceExpenseLink =
-    isMoveInstallments ||
-    (existingExpense.recurrenceRule !== expenseFormValues.recurrenceRule &&
-      // Update the exisiting RecurrenceExpenseLink only if it has not been acted upon yet
-      existingExpense.recurringExpenseLink?.nextExpenseCreatedAt === null)
+    existingExpense.recurringExpenseLink?.nextExpenseCreatedAt === null &&
+    expenseFormValues.recurrenceRule !== RecurrenceRule.NONE &&
+    (existingExpense.recurrenceRule !== expenseFormValues.recurrenceRule ||
+      expenseDateChanged)
   const isCreateRecurrenceExpenseLink =
     existingExpense.recurrenceRule === RecurrenceRule.NONE &&
     expenseFormValues.recurrenceRule !== RecurrenceRule.NONE &&
@@ -248,15 +259,18 @@ export async function updateExpense(
     groupId,
   )
 
-  const updatedRecurrenceExpenseLinkNextExpenseDate = calculateNextDate(
-    expenseFormValues.recurrenceRule as RecurrenceRule,
-    isMoveInstallments
-      ? expenseFormValues.expenseDate
-      : existingExpense.expenseDate,
+  const updatedAnchorDay =
+    expenseFormValues.recurrenceRule === RecurrenceRule.MONTHLY
+      ? expenseFormValues.expenseDate.getUTCDate()
+      : null
+  const updatedRecurrenceExpenseLinkNextExpenseDate = nextRecurringDate(
+    expenseFormValues.recurrenceRule,
+    expenseFormValues.expenseDate,
+    updatedAnchorDay,
   )
 
   return prisma.expense.update({
-    where: { id: expenseId },
+    where: { id: expenseId, groupId },
     data: {
       expenseDate: expenseFormValues.expenseDate,
       amount: expenseFormValues.amount,
@@ -308,6 +322,7 @@ export async function updateExpense(
           ? {
               update: {
                 nextExpenseDate: updatedRecurrenceExpenseLinkNextExpenseDate,
+                anchorDay: updatedAnchorDay,
               },
             }
           : {}),
@@ -315,10 +330,23 @@ export async function updateExpense(
       },
       isReimbursement: expenseFormValues.isReimbursement,
       documents: {
-        connectOrCreate: expenseFormValues.documents.map((doc) => ({
-          create: doc,
-          where: { id: doc.id },
-        })),
+        // Only what this expense does not have yet, under a new id: the id
+        // sent by the client is never looked up outside the expense.
+        createMany: {
+          data: expenseFormValues.documents
+            .filter(
+              (doc) =>
+                !existingExpense.documents.some(
+                  (existingDoc) => existingDoc.id === doc.id,
+                ),
+            )
+            .map((doc) => ({
+              id: randomId(),
+              url: doc.url,
+              width: doc.width,
+              height: doc.height,
+            })),
+        },
         deleteMany: existingExpense.documents
           .filter(
             (existingDoc) =>
@@ -343,6 +371,18 @@ export async function updateGroup(
   const existingGroup = await getGroup(groupId)
   if (!existingGroup) throw new Error('Invalid group ID')
 
+  // Removing a participant deletes their expenses in cascade. The form already
+  // protects them; the server has the last word (e.g. a form open since before
+  // the expense was added).
+  const removedIds = existingGroup.participants
+    .filter((p) => !groupFormValues.participants.some((p2) => p2.id === p.id))
+    .map((p) => p.id)
+  if (removedIds.length > 0) {
+    const withExpenses = await getGroupExpensesParticipants(groupId)
+    if (removedIds.some((id) => withExpenses.includes(id)))
+      throw new Error('A participant with expenses cannot be removed')
+  }
+
   await logActivity(groupId, ActivityType.UPDATE_GROUP, {
     participantId,
     data: describeGroupChanges(existingGroup, groupFormValues),
@@ -357,9 +397,7 @@ export async function updateGroup(
       currencyCode: groupFormValues.currencyCode,
       defaultSplitMode: groupFormValues.defaultSplitMode,
       participants: {
-        deleteMany: existingGroup.participants.filter(
-          (p) => !groupFormValues.participants.some((p2) => p2.id === p.id),
-        ),
+        deleteMany: { id: { in: removedIds } },
         updateMany: groupFormValues.participants
           .filter((participant) => participant.id !== undefined)
           .map((participant) => ({
@@ -440,9 +478,15 @@ export async function getCategories() {
 
 export async function getGroupExpenses(
   groupId: string,
-  options?: { offset?: number; length?: number; filter?: string },
+  options?: {
+    offset?: number
+    length?: number
+    filter?: string
+    /** Shared by the groups of one request, so together they stay in the limit. */
+    recurringBudget?: RecurringBudget
+  },
 ) {
-  await createRecurringExpenses()
+  await createRecurringExpenses(groupId, options?.recurringBudget)
 
   return prisma.expense.findMany({
     select: {
@@ -492,7 +536,7 @@ export async function getGroupExpenseCount(groupId: string) {
  * stats (#508).
  */
 export async function getActiveRecurringExpenses(groupId: string) {
-  await createRecurringExpenses()
+  await createRecurringExpenses(groupId)
 
   return prisma.expense.findMany({
     select: {
@@ -515,7 +559,7 @@ export async function getActiveRecurringExpenses(groupId: string) {
 
 export async function getExpense(groupId: string, expenseId: string) {
   return prisma.expense.findUnique({
-    where: { id: expenseId },
+    where: { id: expenseId, groupId },
     include: {
       paidBy: true,
       paidFor: true,
@@ -571,7 +615,17 @@ export async function logActivity(
   })
 }
 
-async function createRecurringExpenses() {
+/**
+ * Creates the occurrences of the group that are already due, within the budget:
+ * a long backlog is caught up over the next reads, each one picking up where the
+ * last stopped.
+ */
+async function createRecurringExpenses(
+  groupId: string,
+  budget: RecurringBudget = recurringBudget(),
+) {
+  if (budget.remaining <= 0) return
+
   const localDate = new Date() // Current local date
   const utcDateFromLocal = new Date(
     Date.UTC(
@@ -587,11 +641,18 @@ async function createRecurringExpenses() {
   const recurringExpenseLinksWithExpensesToCreate =
     await prisma.recurringExpenseLink.findMany({
       where: {
+        groupId,
         nextExpenseCreatedAt: null,
         nextExpenseDate: {
+          gte: oldestRecurrenceStart(),
           lte: utcDateFromLocal,
         },
+        currentFrameExpense: { recurrenceRule: { not: RecurrenceRule.NONE } },
       },
+      // The series closest to today first, so one long backlog does not hold
+      // back the others.
+      orderBy: { nextExpenseDate: 'desc' },
+      take: MAX_RECURRING_PER_READ,
       include: {
         currentFrameExpense: {
           include: {
@@ -609,14 +670,27 @@ async function createRecurringExpenses() {
 
     let currentExpenseRecord = recurringExpenseLink.currentFrameExpense
     let currentReccuringExpenseLinkId = recurringExpenseLink.id
+    const anchorDay =
+      recurringExpenseLink.anchorDay ??
+      (currentExpenseRecord.recurrenceRule === RecurrenceRule.MONTHLY
+        ? legacyAnchorDay(currentExpenseRecord.expenseDate, newExpenseDate)
+        : null)
 
     while (newExpenseDate < utcDateFromLocal) {
+      if (budget.remaining-- <= 0) return
+
+      const recurrenceRule = currentExpenseRecord.recurrenceRule
+
+      if (recurrenceRule === null || recurrenceRule === RecurrenceRule.NONE)
+        break
+
       const newExpenseId = randomId()
       const newRecurringExpenseLinkId = randomId()
 
-      const newRecurringExpenseNextExpenseDate = calculateNextDate(
-        currentExpenseRecord.recurrenceRule as RecurrenceRule,
+      const newRecurringExpenseNextExpenseDate = nextRecurringDate(
+        recurrenceRule,
         newExpenseDate,
+        anchorDay,
       )
 
       const {
@@ -636,7 +710,8 @@ async function createRecurringExpenses() {
           ? installmentNumber + 1
           : undefined
       if (installment && installment > installmentCount!) break
-      const isLastInstallment = installment === installmentCount
+      const isLastInstallment =
+        !!installment && installment === installmentCount
 
       // Use a transacton to ensure that the only one expense is created for the RecurringExpenseLink
       // just in case two clients are processing the same RecurringExpenseLink at the same time
@@ -656,11 +731,16 @@ async function createRecurringExpenses() {
                 },
               },
               documents: {
-                connect: currentExpenseRecord.documents.map(
-                  (documentRecord) => ({
-                    id: documentRecord.id,
-                  }),
-                ),
+                createMany: {
+                  data: currentExpenseRecord.documents.map(
+                    (documentRecord) => ({
+                      id: randomId(),
+                      url: documentRecord.url,
+                      width: documentRecord.width,
+                      height: documentRecord.height,
+                    }),
+                  ),
+                },
               },
               id: newExpenseId,
               expenseDate: newExpenseDate,
@@ -684,6 +764,7 @@ async function createRecurringExpenses() {
                         groupId: currentExpenseRecord.groupId,
                         id: newRecurringExpenseLinkId,
                         nextExpenseDate: newRecurringExpenseNextExpenseDate,
+                        anchorDay,
                       },
                     },
                   }),
@@ -706,6 +787,7 @@ async function createRecurringExpenses() {
             },
             data: {
               nextExpenseCreatedAt: newExpense.createdAt,
+              anchorDay,
             },
           })
 
@@ -735,9 +817,14 @@ function createPayloadForNewRecurringExpenseLink(
   priorDateToNextRecurrence: Date,
   groupId: String,
 ): RecurringExpenseLink {
-  const nextExpenseDate = calculateNextDate(
+  const anchorDay =
+    recurrenceRule === RecurrenceRule.MONTHLY
+      ? priorDateToNextRecurrence.getUTCDate()
+      : null
+  const nextExpenseDate = nextRecurringDate(
     recurrenceRule,
     priorDateToNextRecurrence,
+    anchorDay,
   )
 
   const recurringExpenseLinkId = randomId()
@@ -745,56 +832,8 @@ function createPayloadForNewRecurringExpenseLink(
     id: recurringExpenseLinkId,
     groupId: groupId,
     nextExpenseDate: nextExpenseDate,
+    anchorDay,
   }
 
   return recurringExpenseLinkPayload as RecurringExpenseLink
-}
-
-// TODO: Modify this function to use a more comprehensive recurrence Rule library like rrule (https://github.com/jkbrzt/rrule)
-//
-// Current limitations:
-// - If a date is intended to be repeated monthly on the 29th, 30th or 31st, it will change to repeating on the smallest
-// date that the reccurence has encountered. Ex. If a recurrence is created for Jan 31st on 2025, the recurring expense
-// will be created for Feb 28th, March 28, etc. until it is cancelled or fixed
-function calculateNextDate(
-  recurrenceRule: RecurrenceRule,
-  priorDateToNextRecurrence: Date,
-): Date {
-  const nextDate = new Date(priorDateToNextRecurrence)
-  switch (recurrenceRule) {
-    case RecurrenceRule.DAILY:
-      nextDate.setUTCDate(nextDate.getUTCDate() + 1)
-      break
-    case RecurrenceRule.WEEKLY:
-      nextDate.setUTCDate(nextDate.getUTCDate() + 7)
-      break
-    case RecurrenceRule.MONTHLY:
-      const nextYear = nextDate.getUTCFullYear()
-      const nextMonth = nextDate.getUTCMonth() + 1
-      let nextDay = nextDate.getUTCDate()
-
-      // Reduce the next day until it is within the direct next month
-      while (!isDateInNextMonth(nextYear, nextMonth, nextDay)) {
-        nextDay -= 1
-      }
-      nextDate.setUTCMonth(nextMonth, nextDay)
-      break
-  }
-
-  return nextDate
-}
-
-function isDateInNextMonth(
-  utcYear: number,
-  utcMonth: number,
-  utcDate: number,
-): Boolean {
-  const testDate = new Date(Date.UTC(utcYear, utcMonth, utcDate))
-
-  // We're not concerned if the year or month changes. We only want to make sure that the date is our target date
-  if (testDate.getUTCDate() !== utcDate) {
-    return false
-  }
-
-  return true
 }

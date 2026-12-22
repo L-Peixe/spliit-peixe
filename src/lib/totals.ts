@@ -1,5 +1,6 @@
 import type { RecurrenceRule } from '@/generated/prisma/client'
 import { getGroupExpenses } from '@/lib/api'
+import { MAX_STATS_MONTHS } from '@/lib/limits'
 import { ShareInput, getExpenseShares, getParticipantShare } from '@/lib/shares'
 
 /**
@@ -245,7 +246,7 @@ export type MonthlySpending = {
 /**
  * Aggregates non-reimbursement spending into monthly buckets (`YYYY-MM`),
  * filling any gaps between the first and last month so the trend reads
- * continuously. Sorted chronologically.
+ * continuously. Sorted chronologically, at most MAX_STATS_MONTHS of them.
  */
 export function getSpendingOverTime(
   expenses: NonNullable<Awaited<ReturnType<typeof getGroupExpenses>>>,
@@ -264,16 +265,15 @@ export function getSpendingOverTime(
   const [lastYear, lastMonth] = months[months.length - 1].split('-').map(Number)
 
   const result: MonthlySpending[] = []
-  let year = firstYear
-  let month = firstMonth
-  while (year < lastYear || (year === lastYear && month <= lastMonth)) {
-    const key = `${year}-${String(month).padStart(2, '0')}`
+  const last = lastYear * 12 + lastMonth - 1
+  const first = Math.max(
+    firstYear * 12 + firstMonth - 1,
+    last - MAX_STATS_MONTHS + 1,
+  )
+  for (let index = first; index <= last; index++) {
+    const year = Math.floor(index / 12)
+    const key = `${year}-${String((index % 12) + 1).padStart(2, '0')}`
     result.push({ month: key, total: totals.get(key) ?? 0 })
-    month += 1
-    if (month > 12) {
-      month = 1
-      year += 1
-    }
   }
 
   return result

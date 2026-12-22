@@ -1,4 +1,5 @@
 import { getGroupExpenses } from '@/lib/api'
+import { dateStringSchema } from '@/lib/limits'
 import { filterExpensesByDateRange, getExpensesByMonth } from '@/lib/totals'
 import { baseProcedure } from '@/trpc/init'
 import { z } from 'zod'
@@ -15,8 +16,8 @@ export const getStatsMonthExpensesProcedure = baseProcedure
     z.object({
       groupId: z.string().min(1),
       month: z.string().regex(/^\d{4}-\d{2}$/),
-      from: z.string().optional(),
-      to: z.string().optional(),
+      from: dateStringSchema.optional(),
+      to: dateStringSchema.optional(),
     }),
   )
   .query(async ({ input: { groupId, month, from, to } }) => {

@@ -11,13 +11,13 @@
  *  - Optimized images (/_next/image): stale-while-revalidate.
  *  - Page navigations: network-first with a cached fallback, then the offline
  *    page when both network and cache miss.
- *  - API / tRPC requests and any non-GET request: never cached (always network),
- *    so expense data is never stale.
+ *  - API / tRPC requests, expense exports and any non-GET request: never cached
+ *    (always network), so expense data is never stale nor left in the browser.
  *
  * Bump CACHE_VERSION to invalidate all previously cached content on deploy.
  */
 
-const CACHE_VERSION = 'v1'
+const CACHE_VERSION = 'v2'
 const PRECACHE = `spliit-precache-${CACHE_VERSION}`
 const RUNTIME = `spliit-runtime-${CACHE_VERSION}`
 const IMAGE_CACHE = `spliit-images-${CACHE_VERSION}`
@@ -122,6 +122,7 @@ self.addEventListener('fetch', (event) => {
 
   // Never cache dynamic data — always go to the network.
   if (url.pathname.startsWith('/api/')) return
+  if (url.pathname.includes('/expenses/export/')) return
 
   // Page navigations: network-first with offline fallback.
   if (request.mode === 'navigate') {

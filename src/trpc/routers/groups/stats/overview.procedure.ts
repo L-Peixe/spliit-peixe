@@ -3,6 +3,7 @@ import {
   getGroup,
   getGroupExpenses,
 } from '@/lib/api'
+import { dateStringSchema } from '@/lib/limits'
 import { getMonthlyCategorySpending } from '@/lib/monthly-spending'
 import {
   filterExpensesByDateRange,
@@ -31,8 +32,8 @@ export const getStatsOverviewProcedure = baseProcedure
     z.object({
       groupId: z.string().min(1),
       participantId: z.string().optional(),
-      from: z.string().optional(),
-      to: z.string().optional(),
+      from: dateStringSchema.optional(),
+      to: dateStringSchema.optional(),
     }),
   )
   .query(async ({ input: { groupId, participantId, from, to } }) => {
